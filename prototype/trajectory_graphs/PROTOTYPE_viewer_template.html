@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROTOTYPE – trajectory graphs</title>
+<style>
+:root{--bg:#fbfaf8;--fg:#1d1b19;--mut:#6b665f;--line:#ddd8d0;--acc:#3b5bdb}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 8px}
+.tag{display:inline-block;background:#fff3bf;border:1px solid #f0d96b;border-radius:4px;padding:1px 8px;font-size:12px}
+.q{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px 16px;color:var(--mut)}
+table{border-collapse:collapse;width:100%;background:#fff;font-size:13px}
+td,th{border:1px solid var(--line);padding:4px 8px;text-align:left}th{background:#f3f0ea}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+select{font:inherit;padding:4px 8px}
+.legend span,.chip{display:inline-block;border-radius:4px;padding:2px 6px;margin:2px;font-size:12px;color:#fff}
+.chips{overflow-x:auto;padding:30px 0 8px;position:relative}
+.row{display:flex;gap:6px;align-items:flex-start;position:relative;min-width:max-content}
+.node{cursor:pointer;border:2px solid transparent;border-radius:6px;padding:4px 6px;font-size:11px;color:#fff;text-align:center;min-width:64px}
+.node.sel{border-color:#000}.node small{display:block;opacity:.85;font-size:10px}
+svg{position:absolute;left:0;top:0;pointer-events:none}
+pre{background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px;white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto}
+.pass{color:#2b8a3e}.fail{color:#c92a2a}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:700px){.cols{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>Trajectory graphs <span class="tag">PROTOTYPE – throwaway</span></h1>
+<p class="q"><b>Question:</b> what node taxonomy and dependency edges does the data actually support? Nodes below come from deterministic rules on each tool call (type) plus a crude keyword label for the agent's stated reasoning (decision). Dependency arcs (curved, above the row) mark a later step that reuses a long token (e.g. a SMILES) from an earlier result, or follows an error. All heuristics are rough on purpose: react to what looks wrong or missing.</p>
+
+<h2>1. Across all 2380 Lead Optimization trajectories (7 models × 340 tasks)</h2>
+<p style="color:var(--mut)">Share of trajectories containing each 3- or 4-step sequence of node types. Caveat to judge: tool-type n-grams may mostly reflect budgets (15 ADMET calls, 8 Boltz calls) rather than memorized behavior.</p>
+<div id="grams"></div>
+<div id="typecounts" class="legend" style="margin-top:8px"></div>
+
+<h2>2. One trajectory at a time</h2>
+<p><label>Trajectory: <select id="sel"></select></label></p>
+<div class="legend" id="legend"></div>
+<div class="chips"><div class="row" id="row"></div><svg id="arcs"></svg></div>
+<div class="cols"><div><b>Reasoning / decision</b><pre id="d1"></pre></div><div><b>Tool call (code)</b><pre id="d2"></pre></div></div>
+<b>Result</b><pre id="d3"></pre>
+</main>
+<script>
+const DATA=__DATA__;
+const COL={INSPECT:'#868e96',ENUMERATE:'#7048e8',PROPS:'#1c7ed6',FILTER_CHECK:'#0ca678',ADMET:'#f08c00',BOLTZ:'#d6336c',ERROR:'#e03131',WRITE_SOLUTION:'#495057',SUBMIT:'#2f9e44',PY_OTHER:'#adb5bd'};
+const $=id=>document.getElementById(id);
+$('legend').innerHTML=Object.entries(COL).map(([k,c])=>`<span style="background:${c}">${k}</span>`).join('');
+$('typecounts').innerHTML='<b>Node counts:</b> '+Object.entries(DATA.type_counts).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span style="background:${COL[k]}">${k} ${v}</span>`).join('');
+const runs=DATA.runs;
+$('grams').innerHTML='<table><tr><th>Sequence</th><th class="num">Share</th>'+runs.map(r=>`<th class="num">${r.replace(/_full|_med/g,'').slice(0,12)}</th>`).join('')+'</tr>'+
+DATA.top_grams.map(g=>`<tr><td>${g.gram}</td><td class="num">${(g.share*100).toFixed(1)}%</td>`+runs.map(r=>`<td class="num">${g.by_run[r]}</td>`).join('')+'</tr>').join('')+'</table>';
+const sel=$('sel');
+DATA.samples.forEach((s,i)=>{const o=document.createElement('option');o.value=i;o.textContent=`${s.task.replace('smdd_004_','')} · ${s.run} · ${s.status}`;sel.appendChild(o)});
+function show(n){$('d1').textContent=`[${n.type}] decision: ${n.decision}\nturn ${n.turn}\n\n${n.reasoning||'(no reasoning text)'}`;$('d2').textContent=n.tool+'\n\n'+(n.code||'');$('d3').textContent=n.result||''}
+function render(){
+  const s=DATA.samples[sel.value],row=$('row');row.innerHTML='';
+  s.nodes.forEach(n=>{const d=document.createElement('div');d.className='node';d.style.background=COL[n.type]||'#888';d.id='n'+n.id;
+    d.innerHTML=`${n.type.replace('_',' ')}<small>${n.decision}</small>`;d.onclick=()=>{document.querySelectorAll('.node').forEach(x=>x.classList.remove('sel'));d.classList.add('sel');show(n)};row.appendChild(d)});
+  requestAnimationFrame(()=>{
+    const svg=$('arcs'),rr=row.getBoundingClientRect();svg.setAttribute('width',row.scrollWidth);svg.setAttribute('height',34);svg.innerHTML='';
+    s.edges.filter(e=>e.kind==='dependency'&&e.dst-e.src>=1).forEach(e=>{
+      const a=$('n'+e.src).getBoundingClientRect(),b=$('n'+e.dst).getBoundingClientRect();
+      const x1=a.left-rr.left+a.width/2,x2=b.left-rr.left+b.width/2,h=Math.min(28,8+(e.dst-e.src)*4);
+      const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+      p.setAttribute('d',`M${x1},32 C${x1},${32-h} ${x2},${32-h} ${x2},32`);p.setAttribute('fill','none');
+      p.setAttribute('stroke',e.why==='after error'?'#e03131':'#3b5bdb');p.setAttribute('stroke-width','1.5');p.setAttribute('opacity','.7');svg.appendChild(p)});
+  });
+  show(s.nodes[0]||{type:'',decision:'',reasoning:'',tool:'',code:'',result:'',turn:0});
+}
+sel.onchange=render;render();
+</script></body></html>
