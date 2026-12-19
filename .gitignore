@@ -1,2 +1,7 @@
 data/
 __pycache__/
+.env
+docs/
+deck/
+.claude/
+.DS_Store
